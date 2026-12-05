@@ -461,6 +461,16 @@ body {
   line-height: 1;
 }
 
+/* Accounts in several currencies: each total beside the other, like two clocks. */
+.nw-values {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 1.25rem;
+  row-gap: 0.25rem;
+}
+.nw-values .nw-value { font-size: 2rem; }
+
 .nw-sub {
   font-size: 0.78rem;
   color: rgba(255, 255, 255, 0.55);
@@ -2630,6 +2640,8 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   .nw-value {
     font-size: 1.5rem;
   }
+
+  .nw-values .nw-value { font-size: 1.3rem; }
 
   .inv-summary-grid {
     grid-template-columns: 1fr;
@@ -10054,6 +10066,8 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 }
 
 .st-acc-total { display: flex; flex-direction: column; gap: 0.1rem; }
+/* Accounts in several currencies: a total for each, side by side like two clocks. */
+.st-acc-totals { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 1.1rem; row-gap: 0.1rem; }
 
 .st-acc-total b {
   font-family: 'Syne', sans-serif;
@@ -10065,16 +10079,23 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
 .st-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  /* Wide enough that a name, its chips and its balance each keep one line. */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
   gap: 0.6rem;
 }
 
 .st-list > .st-muted { grid-column: 1 / -1; }
 
+/* Two lines: name … balance, then its chips … delete. */
 .st-acc-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas:
+    "badge name amount"
+    "badge meta del";
   align-items: center;
-  gap: 0.75rem;
+  column-gap: 0.75rem;
+  row-gap: 0.4rem;
   padding: 0.75rem 0.9rem;
   border-radius: 14px;
   background: var(--card2);
@@ -10086,6 +10107,8 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 .st-acc-row:hover { transform: translateY(-1px); }
 
 .st-acc-badge {
+  grid-area: badge;
+  align-self: center;
   width: 38px;
   height: 38px;
   border-radius: 12px;
@@ -10118,6 +10141,28 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 
 .st-acc-text .min-chip { margin-top: 0; }
 .st-acc-text .st-muted { font-size: 0.72rem; }
+
+.st-acc-name {
+  grid-area: name;
+  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-acc-meta {
+  grid-area: meta;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+.st-acc-meta .min-chip { margin-top: 0; white-space: nowrap; }
+.st-acc-meta .st-muted { font-size: 0.72rem; }
+.st-acc-row > .st-acc-amounts { grid-area: amount; justify-self: end; }
 
 .st-acc-balance {
   font-weight: 700;
@@ -10600,27 +10645,38 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 .st-balance-edit button { background: none; border: none; color: var(--pos); cursor: pointer; font-size: 0.9rem; padding: 0 0.1rem; }
 
 /* Settings -> Accounts: the bank's own figure, delete and restore */
-.st-real-line {
+.st-real-chip {
   display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0.2rem;
-  font-size: 0.72rem;
+  gap: 0.1rem;
+  padding: 0 0.1rem 0 0.5rem;
+  border-radius: 999px;
+  border: 1px dashed var(--border2);
+  font-size: 0.68rem;
   color: var(--text3);
+  white-space: nowrap;
 }
+/* Not set yet: as quiet as "+ Set minimum" beside it. */
+.st-real-chip.unset { padding-left: 0.1rem; }
+.st-real-chip.unset .st-real-btn { color: var(--text3); font-weight: 500; }
+.st-real-chip.unset:hover .st-real-btn { color: var(--text); }
 .st-real-btn {
-  font-size: 0.75rem;
+  font-size: 0.7rem;
   font-weight: 700;
   color: var(--accent2, var(--text2));
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   margin-right: 0;
-  padding: 0.05rem 0.35rem;
-  border-color: var(--border);
+  padding: 0.1rem 0.4rem;
+  border: none;
+  border-radius: 999px;
 }
-.st-real-line .st-balance-edit input { width: 80px; font-size: 0.75rem; }
+.st-real-btn:hover { border: none; }
+.st-real-chip .st-balance-edit { padding: 0.05rem 0.3rem; border: none; background: none; }
+.st-real-chip .st-balance-edit input { width: 80px; font-size: 0.72rem; }
 .st-acc-del {
-  flex-shrink: 0;
+  grid-area: del;
+  justify-self: end;
   background: none;
   border: 1px solid transparent;
   border-radius: 8px;
@@ -10635,7 +10691,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 .st-acc-del:disabled { opacity: 0.25; cursor: wait; }
 .st-acc-hidden { opacity: 0.75; border-left-style: dashed; }
 .st-acc-hidden:hover { transform: none; }
-.st-acc-restore { flex-shrink: 0; padding: 0.35rem 0.8rem; font-size: 0.78rem; }
+.st-acc-restore { padding: 0.35rem 0.8rem; font-size: 0.78rem; }
 
 /* Reconcile: tap the bank's figure to type it */
 .reconcile-real-btn {

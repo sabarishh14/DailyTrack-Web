@@ -6,7 +6,7 @@ import { getAuth, signInWithPopup, GoogleAuthProvider, signOut } from 'firebase/
 import SabDekho from './SabDekho';
 
 import { API, MONTHS, BANKS } from '../constants';
-import { getToken, formatDate, fmt, fmtPct, getBankEmoji, accountColor, isCcAccount, fmtMoney, balanceInRupees, rupeeEquivalent } from '../utils';
+import { getToken, formatDate, fmt, fmtPct, getBankEmoji, accountColor, isCcAccount, fmtMoney, balanceInRupees, rupeeEquivalent, totalsByCurrency, splitsByCurrency, currencySymbol } from '../utils';
 import CustomSelect from '../components/CustomSelect';
 import ReconciliationModal from '../components/ReconciliationModal';
 import FirstAccountPrompt from '../components/FirstAccountPrompt';
@@ -131,6 +131,9 @@ const [showInvestments, setShowInvestments] = useState(false);
   const netWorth = accounts
     .filter(a => a.balance_tracked)
     .reduce((s, a) => s + balanceInRupees(a), 0);
+  // Accounts in more than one currency: a total for each, side by side like two clocks.
+  const byCurrency = totalsByCurrency(accounts.filter(a => a.balance_tracked && !isCcAccount(a.account)));
+  const splitTotals = splitsByCurrency(byCurrency);
 
   // Grab the newest snapshot (index 0) and use your new total columns
   const latestInv = investments.length > 0 ? investments[0] : null;
@@ -194,8 +197,19 @@ const [showInvestments, setShowInvestments] = useState(false);
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
             <div>
               <div className="nw-label">Overall Bank Balance</div>
-              <div className="nw-value">{showBalances ? fmt(netWorth) : '₹ ••••••'}</div>
-              <div className="nw-sub">Across {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}</div>
+              {splitTotals ? (
+                <div className="nw-values">
+                  {byCurrency.map(([code, sum]) => (
+                    <div key={code} className="nw-value">{showBalances ? fmtMoney(sum, code) : `${currencySymbol(code)}••••••`}</div>
+                  ))}
+                </div>
+              ) : (
+                <div className="nw-value">{showBalances ? fmt(netWorth) : '₹ ••••••'}</div>
+              )}
+              <div className="nw-sub">
+                {splitTotals && showBalances && `≈ ${fmt(netWorth)} altogether · `}
+                Across {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}
+              </div>
             </div>
             <button
               onClick={() => setShowBalances(!showBalances)}

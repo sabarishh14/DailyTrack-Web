@@ -74,6 +74,25 @@ export function rupeeEquivalent(amount, account) {
   return `≈ ${rupees < 0 ? '−' : ''}${fmt(Math.abs(rupees))}`;
 }
 
+/**
+ * Balances added up per currency, each in its own, like clocks for two cities:
+ * the Bahrain accounts' BHD beside the Indian accounts' rupees. Rupees first,
+ * then the rest by code: [[code, total], ...]. The app does the same.
+ */
+export function totalsByCurrency(accounts) {
+  const sums = new Map();
+  for (const a of accounts || []) {
+    const code = a.currency || HOME_CURRENCY;
+    sums.set(code, (sums.get(code) || 0) + Number(a.balance || 0));
+  }
+  return [...sums.entries()]
+    .map(([code, total]) => [code, Math.round(total * 100) / 100])
+    .sort(([a], [b]) => (a !== HOME_CURRENCY) - (b !== HOME_CURRENCY) || a.localeCompare(b));
+}
+
+/** Whether totals need showing one per currency rather than as one rupee figure. */
+export const splitsByCurrency = (totals) => totals.length > 1 || totals.some(([code]) => isForeignCurrency(code));
+
 /** An account's balance in rupees at today's rate, for totals. */
 export const balanceInRupees = (account) =>
   (account?.balance_inr ?? null) !== null ? Number(account.balance_inr) : Number(account?.balance || 0);

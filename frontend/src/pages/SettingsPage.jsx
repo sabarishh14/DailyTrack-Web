@@ -3,7 +3,7 @@ import { ACCENT_PALETTES } from '../constants';
 import { useAccess } from '../access/AccessContext';
 import { apiGet, apiPost, useMoneyMeta, EMPTY_META } from '../api/money';
 import { API } from '../constants';
-import { accountColor, fmt, getBankEmoji, getToken, isCcAccount, fmtMoney, balanceInRupees, rupeeEquivalent } from '../utils';
+import { accountColor, fmt, getBankEmoji, getToken, isCcAccount, fmtMoney, balanceInRupees, rupeeEquivalent, totalsByCurrency, splitsByCurrency } from '../utils';
 import { CardBudgetChip, MinBalanceChip, budgetUsed } from '../components/BalanceImpact';
 import ReconciliationModal from '../components/ReconciliationModal';
 import BudgetManagerModal from '../components/BudgetManagerModal';
@@ -233,6 +233,9 @@ function AccountsSection({ accounts = [], onRefresh, onToast }) {
   const cards = accounts.filter(a => isCcAccount(a.account)).sort(byName);
   // In rupees: accounts in another currency at today's rate.
   const total = savings.filter(a => a.balance_tracked).reduce((sum, a) => sum + balanceInRupees(a), 0);
+  // Accounts in more than one currency: a total for each, side by side.
+  const byCurrency = totalsByCurrency(savings.filter(a => a.balance_tracked));
+  const split = splitsByCurrency(byCurrency);
   const names = useMemo(() => new Set(accounts.map(a => a.account.toLowerCase())), [accounts]);
 
   // Accounts deleted while they had transactions: hidden, history kept.
@@ -298,8 +301,11 @@ function AccountsSection({ accounts = [], onRefresh, onToast }) {
       <div className="st-acc-summary">
         <div className="st-acc-total">
           <span className="st-kicker">In your savings</span>
-          <b>{fmt(total)}</b>
+          {split
+            ? <div className="st-acc-totals">{byCurrency.map(([code, sum]) => <b key={code}>{fmtMoney(sum, code)}</b>)}</div>
+            : <b>{fmt(total)}</b>}
           <span className="st-muted">
+            {split && `≈ ${fmt(total)} altogether · `}
             {savings.length} {savings.length === 1 ? 'account' : 'accounts'} · {cards.length} {cards.length === 1 ? 'card' : 'cards'}
           </span>
         </div>
@@ -312,27 +318,27 @@ function AccountsSection({ accounts = [], onRefresh, onToast }) {
         {savings.map(a => (
           <div key={a.account} className="st-acc-row" style={{ '--acc': accountColor(a.account) || 'var(--accent)' }}>
             <span className="st-acc-badge">{getBankEmoji(a.account)}</span>
-            <div className="st-acc-text">
-              <b>{a.account}</b>
-              {a.balance_tracked
-                ? <MinBalanceChip account={a.account} min={a.min_balance} editable onSaved={onRefresh} currency={a.currency} />
-                : <span className="st-muted">Balance not tracked</span>}
-              {a.balance_tracked && (
-                <span className="st-real-line">
-                  Bank shows
-                  <BalanceEdit
-                    account={a} field="real_balance" className="st-real-btn" empty="not set"
-                    title="What the bank app shows; compared in Reconcile" onSaved={onRefresh} onToast={onToast}
-                  />
-                </span>
-              )}
-            </div>
+            <b className="st-acc-name" title={a.account}>{a.account}</b>
             {a.balance_tracked && (
               <span className="st-acc-amounts">
                 <BalanceEdit account={a} onSaved={onRefresh} onToast={onToast} />
                 {rupeeEquivalent(a.balance, a) && <small className="st-acc-inr">{rupeeEquivalent(a.balance, a)}</small>}
               </span>
             )}
+            <div className="st-acc-meta">
+              {a.balance_tracked ? (
+                <>
+                  <MinBalanceChip account={a.account} min={a.min_balance} editable onSaved={onRefresh} currency={a.currency} />
+                  <span className={`st-real-chip${a.real_balance == null ? ' unset' : ''}`} title="What the bank app shows; compared in Reconcile">
+                    {a.real_balance != null && 'Bank shows'}
+                    <BalanceEdit
+                      account={a} field="real_balance" className="st-real-btn" empty="+ Set bank balance"
+                      title="What the bank app shows; compared in Reconcile" onSaved={onRefresh} onToast={onToast}
+                    />
+                  </span>
+                </>
+              ) : <span className="st-muted">Balance not tracked</span>}
+            </div>
             {deleteButton(a)}
           </div>
         ))}
@@ -344,12 +350,12 @@ function AccountsSection({ accounts = [], onRefresh, onToast }) {
         {cards.map(a => (
           <div key={a.account} className="st-acc-row" style={{ '--acc': accountColor(a.account) }}>
             <span className="st-acc-badge">💳</span>
-            <div className="st-acc-text">
-              <b>{a.account}</b>
+            <b className="st-acc-name" title={a.account}>{a.account}</b>
+            <div className="st-acc-meta">
               <CardBudgetChip account={a.account} budget={a.monthly_budget} used={budgetUsed(a)} editable onSaved={onRefresh} currency={a.currency} />
             </div>
             {a.used_this_month != null && (
-              <span className="st-card-used" title="Used this month; starts again on the 1st">
+              <span className="st-card-used st-acc-amounts" title="Used this month; starts again on the 1st">
                 {a.used_this_month > 0 ? `−${fmtMoney(a.used_this_month, a.currency)}` : fmtMoney(0, a.currency)}
                 {rupeeEquivalent(-a.used_this_month, a) && <small>{rupeeEquivalent(-a.used_this_month, a)}</small>}
                 <small>this month</small>
@@ -367,11 +373,9 @@ function AccountsSection({ accounts = [], onRefresh, onToast }) {
             {hidden.map(a => (
               <div key={a.account} className="st-acc-row st-acc-hidden" style={{ '--acc': 'var(--border2)' }}>
                 <span className="st-acc-badge">{isCcAccount(a.account) ? '💳' : getBankEmoji(a.account)}</span>
-                <div className="st-acc-text">
-                  <b>{a.account}</b>
-                  <span className="st-muted">Hidden · its transactions are kept</span>
-                </div>
-                <button className="action-btn st-acc-restore" onClick={() => restore(a)} disabled={busy === a.account}>
+                <b className="st-acc-name" title={a.account}>{a.account}</b>
+                <div className="st-acc-meta"><span className="st-muted">Hidden · its transactions are kept</span></div>
+                <button className="action-btn st-acc-restore st-acc-amounts" onClick={() => restore(a)} disabled={busy === a.account}>
                   {busy === a.account ? '…' : 'Restore'}
                 </button>
               </div>
