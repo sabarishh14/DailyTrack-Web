@@ -220,10 +220,13 @@ def _with_every_account(tx_accounts):
     """The accounts transactions use, most used first, then every other account
     that's been set up (and may be seen), so one added a moment ago, with nothing
     on it yet, can be picked straight away. Read fresh each time: the cache follows
-    transactions only."""
+    transactions only. Deleted (archived) accounts aren't offered, even though
+    their transactions are still there."""
     access = current_access()
-    unused = sorted({a for (a,) in db.session.query(Account.account).all() if a} - set(tx_accounts), key=str.lower)
-    return [n for n in [*tx_accounts, *unused] if access.account_allowed(n)]
+    names = db.session.query(Account.account, Account.archived).all()
+    hidden = {a for a, archived in names if archived}
+    unused = sorted({a for a, _ in names if a} - set(tx_accounts), key=str.lower)
+    return [n for n in [*tx_accounts, *unused] if access.account_allowed(n) and n not in hidden]
 
 
 # ---- endpoints ----

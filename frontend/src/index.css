@@ -10587,6 +10587,64 @@ input[type="date"]::-webkit-calendar-picker-indicator {
 }
 .st-balance-edit button { background: none; border: none; color: var(--pos); cursor: pointer; font-size: 0.9rem; padding: 0 0.1rem; }
 
+/* Settings -> Accounts: the bank's own figure, delete and restore */
+.st-real-line {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+  font-size: 0.72rem;
+  color: var(--text3);
+}
+.st-real-btn {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--accent2, var(--text2));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-right: 0;
+  padding: 0.05rem 0.35rem;
+  border-color: var(--border);
+}
+.st-real-line .st-balance-edit input { width: 80px; font-size: 0.75rem; }
+.st-acc-del {
+  flex-shrink: 0;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 0.25rem 0.35rem;
+  font-size: 0.85rem;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0.45;
+  transition: opacity 0.15s, border-color 0.15s, background 0.15s;
+}
+.st-acc-del:hover, .st-acc-del:focus-visible { opacity: 1; border-color: var(--neg, #ef4444); background: rgba(239, 68, 68, 0.08); }
+.st-acc-del:disabled { opacity: 0.25; cursor: wait; }
+.st-acc-hidden { opacity: 0.75; border-left-style: dashed; }
+.st-acc-hidden:hover { transform: none; }
+.st-acc-restore { flex-shrink: 0; padding: 0.35rem 0.8rem; font-size: 0.78rem; }
+
+/* Reconcile: tap the bank's figure to type it */
+.reconcile-real-btn {
+  font: inherit;
+  color: var(--accent2);
+  margin-right: 0;
+  padding: 0.05rem 0.3rem;
+  border-color: var(--border);
+}
+.reconcile-row-figures .st-balance-edit { padding: 0.05rem 0.3rem; }
+.reconcile-row-figures .st-balance-edit input { width: 80px; font-size: 0.75rem; }
+.reconcile-note {
+  margin-bottom: 0.9rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 10px;
+  background: var(--card2);
+  border: 1px solid var(--border);
+  font-size: 0.8rem;
+  color: var(--text2);
+}
+
 /* ── Sharing (Phase 3) ── */
 .view-banner {
   display: flex;

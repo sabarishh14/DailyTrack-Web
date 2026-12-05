@@ -3,12 +3,13 @@ import { ACCENT_PALETTES } from '../constants';
 import { useAccess } from '../access/AccessContext';
 import { apiGet, apiPost, useMoneyMeta, EMPTY_META } from '../api/money';
 import { API } from '../constants';
-import { accountColor, fmt, getBankEmoji, getToken, isCcAccount, fmtMoney, balanceInRupees, currencySymbol } from '../utils';
+import { accountColor, fmt, getBankEmoji, getToken, isCcAccount, fmtMoney, balanceInRupees } from '../utils';
 import { CardBudgetChip, MinBalanceChip, budgetUsed } from '../components/BalanceImpact';
 import ReconciliationModal from '../components/ReconciliationModal';
 import BudgetManagerModal from '../components/BudgetManagerModal';
 import CategoryExclusionModal from '../components/CategoryExclusionModal';
 import AddAccountModal from './settings-components/AddAccountModal';
+import BalanceEdit from '../components/BalanceEdit';
 import { searchRank } from '../utils/search';
 import { VaultSettings } from '../components/Vault';
 
@@ -225,12 +226,72 @@ function Toggle({ on, onChange, label }) {
 
 function AccountsSection({ accounts = [], onRefresh, onToast }) {
   const [adding, setAdding] = useState(false);
+  const [hidden, setHidden] = useState([]);
+  const [busy, setBusy] = useState('');
   const byName = (a, b) => a.account.localeCompare(b.account);
   const savings = accounts.filter(a => !isCcAccount(a.account)).sort(byName);
   const cards = accounts.filter(a => isCcAccount(a.account)).sort(byName);
   // In rupees: accounts in another currency at today's rate.
   const total = savings.filter(a => a.balance_tracked).reduce((sum, a) => sum + balanceInRupees(a), 0);
   const names = useMemo(() => new Set(accounts.map(a => a.account.toLowerCase())), [accounts]);
+
+  // Accounts deleted while they had transactions: hidden, history kept.
+  const loadHidden = () => apiGet('/accounts?include_archived=1')
+    .then(all => setHidden(Array.isArray(all) ? all.filter(a => a.archived).sort(byName) : []))
+    .catch(() => setHidden([]));
+  useEffect(() => { loadHidden(); }, [accounts]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const send = async (method, path, body) => {
+    const res = await fetch(`${API}${path}`, {
+      method,
+      headers: { ...(body ? { 'Content-Type': 'application/json' } : {}), 'Authorization': `Bearer ${getToken()}` },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.success === false) throw new Error(data.message || `Server returned ${res.status}`);
+    return data;
+  };
+
+  const remove = async (a) => {
+    const ok = window.confirm(
+      `Delete ${a.account}?\n\n`
+      + 'If it has transactions, it is hidden instead: it leaves your balances and account lists, '
+      + 'its transactions stay in your history, and you can bring it back under Deleted accounts.'
+    );
+    if (!ok) return;
+    setBusy(a.account);
+    try {
+      const data = await send('DELETE', `/accounts?account=${encodeURIComponent(a.account)}`);
+      onToast(data.deleted
+        ? `🗑️ ${a.account} deleted`
+        : `🗑️ ${a.account} hidden; its ${data.transactions} ${data.transactions === 1 ? 'transaction stays' : 'transactions stay'}`);
+      onRefresh();
+    } catch (e) {
+      onToast(`Couldn't delete: ${e.message}`);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const restore = async (a) => {
+    setBusy(a.account);
+    try {
+      await send('PUT', '/accounts', { account: a.account, archived: false });
+      onToast(`✅ ${a.account} is back`);
+      onRefresh();
+    } catch (e) {
+      onToast(`Couldn't restore: ${e.message}`);
+    } finally {
+      setBusy('');
+    }
+  };
+
+  const deleteButton = (a) => (
+    <button
+      className="st-acc-del" onClick={() => remove(a)} disabled={busy === a.account}
+      title={`Delete ${a.account}`} aria-label={`Delete ${a.account}`}
+    >🗑️</button>
+  );
 
   return (
     <div className="st-card">
@@ -256,8 +317,18 @@ function AccountsSection({ accounts = [], onRefresh, onToast }) {
               {a.balance_tracked
                 ? <MinBalanceChip account={a.account} min={a.min_balance} editable onSaved={onRefresh} currency={a.currency} />
                 : <span className="st-muted">Balance not tracked</span>}
+              {a.balance_tracked && (
+                <span className="st-real-line">
+                  Bank shows
+                  <BalanceEdit
+                    account={a} field="real_balance" className="st-real-btn" empty="not set"
+                    title="What the bank app shows; compared in Reconcile" onSaved={onRefresh} onToast={onToast}
+                  />
+                </span>
+              )}
             </div>
             {a.balance_tracked && <BalanceEdit account={a} onSaved={onRefresh} onToast={onToast} />}
+            {deleteButton(a)}
           </div>
         ))}
       </div>
@@ -278,9 +349,30 @@ function AccountsSection({ accounts = [], onRefresh, onToast }) {
                 <small>this month</small>
               </span>
             )}
+            {deleteButton(a)}
           </div>
         ))}
       </div>
+
+      {hidden.length > 0 && (
+        <>
+          <div className="st-subhead">Deleted accounts</div>
+          <div className="st-list">
+            {hidden.map(a => (
+              <div key={a.account} className="st-acc-row st-acc-hidden" style={{ '--acc': 'var(--border2)' }}>
+                <span className="st-acc-badge">{isCcAccount(a.account) ? '💳' : getBankEmoji(a.account)}</span>
+                <div className="st-acc-text">
+                  <b>{a.account}</b>
+                  <span className="st-muted">Hidden · its transactions are kept</span>
+                </div>
+                <button className="action-btn st-acc-restore" onClick={() => restore(a)} disabled={busy === a.account}>
+                  {busy === a.account ? '…' : 'Restore'}
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
 
       {adding && (
         <AddAccountModal
@@ -294,56 +386,6 @@ function AccountsSection({ accounts = [], onRefresh, onToast }) {
         />
       )}
     </div>
-  );
-}
-
-/** A savings account's balance: tap to set it to what the bank shows. */
-function BalanceEdit({ account, onSaved, onToast }) {
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  const start = () => { setValue(String(account.balance ?? 0)); setEditing(true); };
-  const save = async () => {
-    const n = Number(String(value).trim());
-    if (!String(value).trim() || !Number.isFinite(n)) return;
-    if (n === Number(account.balance ?? 0)) { setEditing(false); return; }
-    setSaving(true);
-    try {
-      const res = await fetch(`${API}/accounts`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${getToken()}` },
-        body: JSON.stringify({ account: account.account, balance: n }),
-      });
-      if (!res.ok) throw new Error(`Server returned ${res.status}`);
-      setEditing(false);
-      onToast(`✅ ${account.account} set to ${fmtMoney(n, account.currency)}`);
-      onSaved();
-    } catch (e) {
-      onToast(`Couldn't save: ${e.message}`);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  if (!editing) {
-    return (
-      <button className="st-acc-balance st-balance-btn" onClick={start} title="Edit balance">
-        {fmtMoney(account.balance || 0, account.currency)}
-      </button>
-    );
-  }
-  return (
-    <span className="st-balance-edit">
-      <span>{currencySymbol(account.currency).trim()}</span>
-      <input
-        autoFocus inputMode="decimal" value={value} disabled={saving}
-        onChange={e => setValue(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false); }}
-        onBlur={() => { if (!saving) setEditing(false); }}
-      />
-      <button onMouseDown={e => e.preventDefault()} onClick={save} disabled={saving} aria-label="Save">{saving ? '…' : '✓'}</button>
-    </span>
   );
 }
 

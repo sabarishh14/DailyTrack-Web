@@ -334,13 +334,19 @@ def sync_db_to_sheets():
 @money_bp.route('/api/accounts', methods=['GET'])
 @require_access("money")
 def get_accounts():
+    """The accounts, most used first. Hidden (archived) ones are left out, so no
+    balance or total counts them, unless ?include_archived=1 asks for them too
+    (Settings, to bring one back); each says whether it's hidden."""
     access = current_access()
     # Most used first, counted in the same query, so the order costs no extra trip.
     def uses(*when):
         return (db.session.query(db.func.count(Transaction.id))
                 .filter(Transaction.owner_email == Account.owner_email, Transaction.account == Account.account, *when)
                 .correlate(Account).scalar_subquery())
-    rows = db.session.query(Account, uses(Transaction.date >= use_since()), uses()).all()
+    query = db.session.query(Account, uses(Transaction.date >= use_since()), uses())
+    if request.args.get('include_archived') not in ('1', 'true'):
+        query = query.filter(db.not_(Account.archived))
+    rows = query.all()
     accounts = [acc for acc, _, _ in sorted(rows, key=lambda r: by_use(r[0].account, r[1], r[2]))
                 if access.account_allowed(acc.account)]
     show = access.balances_visible
@@ -350,8 +356,10 @@ def get_accounts():
         {
             "account": acc.account,
             "balance": acc.balance if show else None,
-            "real_balance": acc.real_balance if show else None, # <-- ADD THIS LINE
+            # What the bank itself says (by hand or from screenshots), beside the tracked balance.
+            "real_balance": acc.real_balance if show else None,
             "balance_tracked": acc.balance_tracked,
+            "archived": bool(acc.archived),
             "min_balance": acc.min_balance if show else None,
             # Credit cards only: spent on the card this month, the part of it the
             # budget counts (not what's left out of the spending analyser), and the budget.
@@ -416,6 +424,15 @@ def update_account():
 
     if 'balance' in data:
         set_balance(account, data['balance'], 'override')
+    if 'real_balance' in data:
+        # What the bank says, set by hand (screenshots set it too); blank or null clears it.
+        try:
+            account.real_balance = _optional_amount(data['real_balance'])
+        except (TypeError, ValueError):
+            return jsonify({"success": False, "message": "The real balance must be a number"}), 400
+    if 'archived' in data:
+        # False brings back an account deleted while it had transactions.
+        account.archived = bool(data['archived'])
     if 'min_balance' in data:
         # Blank or null clears the floor.
         raw = data['min_balance']
@@ -445,6 +462,34 @@ def update_account():
 
     return jsonify({'success': True})
 
+@money_bp.route('/api/accounts', methods=['DELETE'])
+@require_access("money")
+def delete_account():
+    """Deletes ?account=NAME. One with no transactions goes for good. One with
+    history is hidden instead (archived): it leaves balances, totals and pickers,
+    but its transactions, and the analytics made of them, stay as they were.
+    PUT {account, archived: false} brings it back.
+
+    Answers {deleted, archived, transactions} so the app can say which happened."""
+    denied = _need_full_money()
+    if denied: return denied
+    name = request.args.get('account') or (request.get_json(silent=True) or {}).get('account')
+    account = Account.query.filter_by(account=name).first() if name else None
+    if not account:
+        return jsonify({"success": False, "message": "Account not found"}), 404
+
+    used = Transaction.query.filter_by(account=account.account).count()
+    if used:
+        account.archived = True
+        db.session.commit()
+        return jsonify({"success": True, "deleted": False, "archived": True, "transactions": used})
+
+    # Hand-set balance jumps only matter to its transactions' running balances.
+    BalanceAdjustment.query.filter_by(account=account.account).delete()
+    db.session.delete(account)
+    db.session.commit()
+    return jsonify({"success": True, "deleted": True, "archived": False, "transactions": 0})
+
 ACCOUNT_KINDS = ("savings", "credit_card")
 MAX_ACCOUNT_NAME = 50
 
@@ -454,6 +499,7 @@ def _account_dict(acc):
         "balance": acc.balance,
         "real_balance": acc.real_balance,
         "balance_tracked": acc.balance_tracked,
+        "archived": bool(acc.archived),
         "min_balance": acc.min_balance,
         "used_this_month": 0.0 if is_cc_account(acc.account) else None,
         "budget_used_this_month": 0.0 if is_cc_account(acc.account) else None,
@@ -506,6 +552,9 @@ def create_account():
         return bad(f"Keep the name under {MAX_ACCOUNT_NAME} characters")
 
     taken = Account.query.filter(db.func.lower(Account.account) == name.lower()).first()
+    if taken and taken.archived:
+        return bad(f"{taken.account} was deleted but still has transactions; "
+                   f"bring it back from the deleted accounts in Settings", 409)
     if taken:
         return bad(f"There's already an account called {taken.account}", 409)
 

@@ -30,6 +30,9 @@ class Account(Owned, db.Model):
     monthly_budget = db.Column(Money, nullable=True)
     # ISO code the account holds money in; its balance, minimum and budget are in it (currencies.py).
     currency = db.Column(db.String(3), nullable=False, default="INR", server_default="INR")
+    # Deleted while it still had transactions: out of balances, totals and pickers,
+    # but its history stays. Brought back with PUT /api/accounts {archived: false}.
+    archived = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
 class Transaction(Owned, db.Model):
     __tablename__ = "transactions"
     # Identical spends on one day are fine (two ₹90 snacks), so there's no

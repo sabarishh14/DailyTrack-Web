@@ -147,5 +147,104 @@ class AccountsApiTest(unittest.TestCase):
         self.assertEqual(self.accounts(), {})
 
 
+class DeleteAndRealBalanceTest(unittest.TestCase):
+    """DELETE /api/accounts and the real balance set by hand (PUT /api/accounts).
+    Borrows AccountsApiTest's setup rather than inheriting, so its tests don't run twice."""
+    tearDown = AccountsApiTest.tearDown
+    add = AccountsApiTest.add
+    accounts = AccountsApiTest.accounts
+
+    def setUp(self):
+        AccountsApiTest.setUp(self)
+        from blueprints.money_query import money_query_bp
+        self.app.register_blueprint(money_query_bp)  # before the first request, as Flask needs
+
+    def call(self, method, path, body=None, email=OWNER):
+        return self.client.open(path, method=method, json=body,
+                                headers={"Authorization": f"Bearer {setup._token(email)}"})
+
+    def delete(self, name, email=OWNER):
+        from urllib.parse import quote
+        return self.call("DELETE", f"/api/accounts?account={quote(name)}", email=email)
+
+    def everything(self):
+        resp = self.call("GET", "/api/accounts?include_archived=1")
+        return {a["account"]: a for a in resp.get_json()}
+
+    def spend_on(self, account):
+        from datetime import date
+        from models import Transaction
+        with self.app.app_context():
+            n = Transaction.query.count() + 1
+            db.session.add(Transaction(id=n, owner_email=OWNER, account=account, date=date.today(),
+                                       month=date.today().replace(day=1), type="Debit", heading="Food", amount=10))
+            db.session.commit()
+
+    def meta_accounts(self):
+        from unittest import mock
+        import blueprints.money_query as mq
+        with mock.patch.object(mq, "_meta_fingerprint", return_value=None):
+            return self.call("GET", "/api/money/meta").get_json()["accounts"]
+
+    def test_an_account_with_no_transactions_goes_for_good(self):
+        self.add(name="HDFC", type="savings", balance=500)
+        self.call("PUT", "/api/accounts", {"account": "HDFC", "balance": 900})  # a hand-set jump, kept as an adjustment
+        resp = self.delete("HDFC")
+        self.assertEqual(resp.status_code, 200, resp.get_json())
+        self.assertEqual(resp.get_json(), {"success": True, "deleted": True, "archived": False, "transactions": 0})
+        self.assertNotIn("HDFC", self.everything())
+        from models import BalanceAdjustment
+        with self.app.app_context():
+            self.assertEqual(BalanceAdjustment.query.count(), 0)
+        # The name is free again.
+        self.assertEqual(self.add(name="HDFC", type="savings").status_code, 200)
+
+    def test_an_account_with_history_is_hidden_and_keeps_it(self):
+        self.add(name="KOTAK", type="savings", balance=1000)
+        self.add(name="IDBI", type="savings")
+        self.spend_on("KOTAK")
+        self.spend_on("KOTAK")
+        resp = self.delete("KOTAK")
+        self.assertEqual(resp.get_json(), {"success": True, "deleted": False, "archived": True, "transactions": 2})
+        # Out of balances, totals and pickers...
+        self.assertEqual(list(self.accounts()), ["IDBI"])
+        self.assertEqual(self.meta_accounts(), ["IDBI"])
+        # ...but listed for Settings, and its transactions are all still there.
+        self.assertTrue(self.everything()["KOTAK"]["archived"])
+        self.assertFalse(self.everything()["IDBI"]["archived"])
+        from models import Transaction
+        with self.app.app_context():
+            self.assertEqual(Transaction.query.filter_by(account="KOTAK").count(), 2)
+        # Adding it again points at bringing it back rather than clashing silently.
+        clash = self.add(name="kotak", type="savings")
+        self.assertEqual(clash.status_code, 409)
+        self.assertIn("bring it back", clash.get_json()["message"])
+        # Brought back, it's everywhere again, balance and all.
+        self.assertEqual(self.call("PUT", "/api/accounts", {"account": "KOTAK", "archived": False}).status_code, 200)
+        self.assertEqual(self.accounts()["KOTAK"]["balance"], 1000)
+        self.assertIn("KOTAK", self.meta_accounts())
+
+    def test_the_real_balance_can_be_set_and_cleared_by_hand(self):
+        self.add(name="SBI", type="savings", balance=700)
+        self.assertEqual(self.call("PUT", "/api/accounts", {"account": "SBI", "real_balance": "1234.567"}).status_code, 200)
+        self.assertEqual(self.accounts()["SBI"]["real_balance"], 1234.57)
+        # The tracked balance is left alone: the two are compared, not merged.
+        self.assertEqual(self.accounts()["SBI"]["balance"], 700)
+        self.assertEqual(self.call("PUT", "/api/accounts", {"account": "SBI", "real_balance": ""}).status_code, 200)
+        self.assertIsNone(self.accounts()["SBI"]["real_balance"])
+        self.assertEqual(self.call("PUT", "/api/accounts", {"account": "SBI", "real_balance": "lots"}).status_code, 400)
+
+    def test_only_full_money_access_can_delete(self):
+        self.add(name="AXIS", type="credit_card")
+        for email in (SCOPED, READER):
+            with self.subTest(email=email):
+                self.assertEqual(self.delete("CC-AXIS", email).status_code, 403)
+        self.assertIn("CC-AXIS", self.accounts())
+
+    def test_deleting_an_unknown_account_is_a_404(self):
+        self.assertEqual(self.delete("NOPE").status_code, 404)
+        self.assertEqual(self.call("DELETE", "/api/accounts").status_code, 404)
+
+
 if __name__ == "__main__":
     unittest.main()
