@@ -73,6 +73,16 @@ def rate(code):
     return found
 
 
+def known_rate(code):
+    """Rupees for one unit of `code` at full precision, or None when there's no
+    rate. The apps turn balances into rupees with it, so it must not be rounded:
+    83.46 for 83.4567 would put their totals off the server's to_home figures."""
+    try:
+        return rate(code)
+    except RateUnavailable:
+        return None
+
+
 def to_home(amount, code):
     """`amount` of `code` in rupees, or None when there's no rate for it."""
     if amount is None:

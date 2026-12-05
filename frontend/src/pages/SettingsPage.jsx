@@ -3,7 +3,7 @@ import { ACCENT_PALETTES } from '../constants';
 import { useAccess } from '../access/AccessContext';
 import { apiGet, apiPost, useMoneyMeta, EMPTY_META } from '../api/money';
 import { API } from '../constants';
-import { accountColor, fmt, getBankEmoji, getToken, isCcAccount, fmtMoney, balanceInRupees } from '../utils';
+import { accountColor, fmt, getBankEmoji, getToken, isCcAccount, fmtMoney, balanceInRupees, rupeeEquivalent } from '../utils';
 import { CardBudgetChip, MinBalanceChip, budgetUsed } from '../components/BalanceImpact';
 import ReconciliationModal from '../components/ReconciliationModal';
 import BudgetManagerModal from '../components/BudgetManagerModal';
@@ -327,7 +327,12 @@ function AccountsSection({ accounts = [], onRefresh, onToast }) {
                 </span>
               )}
             </div>
-            {a.balance_tracked && <BalanceEdit account={a} onSaved={onRefresh} onToast={onToast} />}
+            {a.balance_tracked && (
+              <span className="st-acc-amounts">
+                <BalanceEdit account={a} onSaved={onRefresh} onToast={onToast} />
+                {rupeeEquivalent(a.balance, a) && <small className="st-acc-inr">{rupeeEquivalent(a.balance, a)}</small>}
+              </span>
+            )}
             {deleteButton(a)}
           </div>
         ))}
@@ -346,6 +351,7 @@ function AccountsSection({ accounts = [], onRefresh, onToast }) {
             {a.used_this_month != null && (
               <span className="st-card-used" title="Used this month; starts again on the 1st">
                 {a.used_this_month > 0 ? `−${fmtMoney(a.used_this_month, a.currency)}` : fmtMoney(0, a.currency)}
+                {rupeeEquivalent(-a.used_this_month, a) && <small>{rupeeEquivalent(-a.used_this_month, a)}</small>}
                 <small>this month</small>
               </span>
             )}

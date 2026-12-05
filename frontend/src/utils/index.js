@@ -63,6 +63,17 @@ export function fmtMoney(n, code) {
 /** A transaction's amount as entered, in its account's currency (what edits start from). */
 export const enteredAmount = (tx) => (tx?.original_amount ?? tx?.amount);
 
+/**
+ * "≈ ₹1,04,321": what a foreign account's amount comes to in rupees at today's
+ * rate, shown under it like a second clock (the app does the same). Null for
+ * rupee accounts and without a rate.
+ */
+export function rupeeEquivalent(amount, account) {
+  if (!isForeignCurrency(account?.currency) || account?.inr_rate == null) return null;
+  const rupees = Math.round(Number(amount || 0) * Number(account.inr_rate));
+  return `≈ ${rupees < 0 ? '−' : ''}${fmt(Math.abs(rupees))}`;
+}
+
 /** An account's balance in rupees at today's rate, for totals. */
 export const balanceInRupees = (account) =>
   (account?.balance_inr ?? null) !== null ? Number(account.balance_inr) : Number(account?.balance || 0);

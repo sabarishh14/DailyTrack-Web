@@ -368,9 +368,10 @@ def get_accounts():
             "monthly_budget": acc.monthly_budget if show else None,
             "currency": acc.currency or currencies.HOME,
             # The balance in rupees at today's rate, for totals, and the rate itself
-            # (rupees per unit) for a card's use; null without a rate.
+            # (rupees per unit, unrounded, so balance x rate is balance_inr) for
+            # balances that move on the phone and a card's use; null without a rate.
             "balance_inr": currencies.to_home(acc.balance or 0, acc.currency) if show else None,
-            "inr_rate": currencies.to_home(1, acc.currency),
+            "inr_rate": currencies.known_rate(acc.currency),
         }
         for acc in accounts
     ]
@@ -506,6 +507,7 @@ def _account_dict(acc):
         "monthly_budget": acc.monthly_budget,
         "currency": acc.currency or currencies.HOME,
         "balance_inr": currencies.to_home(acc.balance or 0, acc.currency),
+        "inr_rate": currencies.known_rate(acc.currency),
     }
 
 def _optional_amount(raw):

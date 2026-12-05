@@ -6,7 +6,7 @@ import { getAuth, signInWithPopup, GoogleAuthProvider, signOut } from 'firebase/
 import SabDekho from './SabDekho';
 
 import { API, MONTHS, BANKS } from '../constants';
-import { getToken, formatDate, fmt, fmtPct, getBankEmoji, accountColor, isCcAccount, fmtMoney, balanceInRupees } from '../utils';
+import { getToken, formatDate, fmt, fmtPct, getBankEmoji, accountColor, isCcAccount, fmtMoney, balanceInRupees, rupeeEquivalent } from '../utils';
 import CustomSelect from '../components/CustomSelect';
 import ReconciliationModal from '../components/ReconciliationModal';
 import FirstAccountPrompt from '../components/FirstAccountPrompt';
@@ -241,6 +241,8 @@ const [showInvestments, setShowInvestments] = useState(false);
               const used = a.used_this_month || 0;
               const limit = card ? a.monthly_budget : a.min_balance;
               const level = card ? cardLevel(budgetUsed(a), a.monthly_budget ?? null) : balanceLevel(a.balance || 0, a.min_balance);
+              // In another currency: its own amount, and the rupees under it.
+              const rupees = rupeeEquivalent(card ? -used : a.balance, a);
               return (
                 <div
                   className={`account-card ${showBalances && limit != null ? `floor-${level}` : ''}`}
@@ -254,6 +256,7 @@ const [showInvestments, setShowInvestments] = useState(false);
                   <div className="acc-balance">
                     {!showBalances ? '₹ ••••••' : card ? (used > 0 ? `−${fmtMoney(used, a.currency)}` : fmtMoney(0, a.currency)) : fmtMoney(a.balance, a.currency)}
                     {showBalances && card && <span className="acc-caption">this month</span>}
+                    {showBalances && rupees && <span className="acc-inr">{rupees}</span>}
                   </div>
                   {showBalances && (card
                     ? <CardBudgetChip account={a.account} budget={a.monthly_budget} used={budgetUsed(a)} editable={fullMoney} onSaved={onRefresh} currency={a.currency} />

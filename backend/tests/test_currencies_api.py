@@ -91,6 +91,24 @@ class CurrenciesApiTest(unittest.TestCase):
         kotak = self.accounts()["KOTAK"]
         self.assertEqual((kotak["currency"], kotak["balance_inr"]), ("INR", 5000))
 
+    def test_the_rate_is_sent_unrounded_so_the_apps_total_matches_the_webs(self):
+        # The web adds up balance_inr; the app multiplies the balance by inr_rate.
+        # A rate rounded to 83.46 put a $12,345.67 account ₹40.74 apart.
+        self.set_rates({"USD": 83.4567, "AED": 25.0})
+        self.ok("PUT", "/api/accounts", {"account": "WISE", "balance": 12345.67})
+        wise = self.accounts()["WISE"]
+        self.assertEqual(wise["inr_rate"], 83.4567)
+        self.assertEqual(wise["balance_inr"], round(12345.67 * 83.4567, 2))
+        self.assertEqual(self.accounts()["KOTAK"]["inr_rate"], 1.0)
+
+    def test_no_rate_leaves_the_rupee_figures_unknown(self):
+        def down():
+            raise OSError("offline")
+        currencies._fetch = down
+        currencies._cached.update(at=0.0, rates=None)
+        wise = self.accounts()["WISE"]
+        self.assertEqual((wise["inr_rate"], wise["balance_inr"]), (None, None))
+
     def test_rupee_accounts_are_as_they_were(self):
         self.spend(250, account="KOTAK")
         tx = self.only_transaction()
