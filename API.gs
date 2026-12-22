@@ -483,59 +483,86 @@ function getTransactions() {
 // ==========================================
 // REAL BALANCE OCR ENGINE
 // ==========================================
+// Balances are saved only when every bank reads. Otherwise nothing changes, the screenshot stays
+// in the folder for another try, and what Google read goes to the OCR_LAST sheet, to see why.
 function triggerOCR() {
   const FOLDER_ID = "1QdOpIOuHhzOEtXGhBhswtgiY0c-nKF5N"; // Your folder ID
   const folder = DriveApp.getFolderById(FOLDER_ID);
   const files = folder.getFiles();
-
-  let allText = "";
-  let processed = 0;
-
+  const images = [];
   while (files.hasNext()) {
     const file = files.next();
-    if (file.getMimeType().includes("image")) {
-      const blob = file.getBlob();
-      const resource = { title: file.getName() };
-      
-      // Requires Advanced Drive API Service!
-      const docFile = Drive.Files.insert(resource, blob, { ocr: true, ocrLanguage: "en" });
-      const doc = DocumentApp.openById(docFile.id);
-      allText += doc.getBody().getText() + "\n";
-
-      DriveApp.getFileById(docFile.id).setTrashed(true);
-      file.setTrashed(true);
-      processed++;
-    }
+    if (file.getMimeType().includes("image")) images.push(file);
   }
-
-  if (processed === 0) {
+  if (images.length === 0) {
     return { status: "no_images", message: "⚠️ No screenshots found in folder." };
   }
+  images.sort((a, b) => b.getDateCreated() - a.getDateCreated());   // newest first
 
-  const { result, unread } = readBalances(allText);
-  appendBalances(result);
-  return { status: "success", data: result, unread: unread };
+  // Google reads the same image a little differently with and without a language hint,
+  // so a screen that misses a bank gets a second read before giving up.
+  const PASSES = [{ ocr: true, ocrLanguage: "en" }, { ocr: true }];
+  const texts = [];
+  let closest = null;
+  for (const file of images.slice(0, 3)) {
+    for (const pass of PASSES) {
+      const text = ocrText(file, pass);
+      texts.push(text);
+      const read = readBalances(text);
+      if (read.unread.length === 0) {
+        appendBalances(read.result);
+        images.forEach(f => f.setTrashed(true));
+        return { status: "success", data: read.result, unread: [] };
+      }
+      if (!closest || read.unread.length < closest.unread.length) closest = read;
+    }
+  }
+  saveOcrText(texts);
+  return { status: "incomplete", unread: closest.unread };
 }
 
-// The banks as the payment app's "Check balance" screen names them.
+// The text Google's OCR (Advanced Drive Service) finds in an image.
+function ocrText(file, pass) {
+  const docFile = Drive.Files.insert({ title: file.getName() }, file.getBlob(), pass);
+  try {
+    return DocumentApp.openById(docFile.id).getBody().getText();
+  } finally {
+    DriveApp.getFileById(docFile.id).setTrashed(true);
+  }
+}
+
+function saveOcrText(texts) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName("OCR_LAST") || ss.insertSheet("OCR_LAST");
+  sheet.clear();
+  const rows = [[new Date()]].concat(texts.map(t => [t]));
+  sheet.getRange(1, 1, rows.length, 1).setValues(rows);
+}
+
+// The banks as the payment app's "Check balance" screen names them. OCR can glue an icon's
+// letter onto a name ("iICICI") or read an I as l, 1 or |, so names match loosely.
 const BALANCE_BANKS = [
-  { key: "IDBI", regex: /\bidbi\b/i },
-  { key: "INDIAN", regex: /\bindian\b/i },
-  { key: "FEDERAL", regex: /\bfederal\b/i },
-  { key: "ICICI", regex: /\bicici\b/i },
-  { key: "CUB", regex: /\bcity\b|\bcub\b/i },
-  { key: "KOTAK", regex: /\bkotak\b/i }
+  { key: "IDBI", regex: /[il1|]db[il1|]/i },
+  { key: "INDIAN", regex: /[il1|]nd[il1|]an/i },
+  { key: "FEDERAL", regex: /federa[l1|i]/i },
+  { key: "ICICI", regex: /[il1|]c[il1|]c[il1|]/i },
+  { key: "CUB", regex: /c[il1|]ty|\bcub\b/i },
+  { key: "KOTAK", regex: /k[o0]tak/i }
 ];
 
-// A balance in OCR text, or null. ₹ often comes out as * ? F or Z, or not at all, and a
+// Characters OCR gives for ₹.
+const RUPEE_MARKS = "₹*?FZz%R€<";
+
+// A balance in OCR text, or null. ₹ can come out as another character or not at all, and a
 // balance can be whole rupees (₹58,024) or have paise (₹907.44, ₹10,000.4). A bare number
-// needs a comma or paise, so a bank's last four digits (0820) are never taken for one.
+// needs a comma or paise, so stray digits are never taken for one.
 function amountIn(text) {
-  const m = text.match(/(?:^|[\s₹*?FZz])((?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d{1,2})?)(?![\d,])/g);
-  if (!m) return null;
-  for (const raw of m) {
-    const hadRupee = /[₹*?FZz]/.test(raw.trim()[0]);
-    let n = raw.replace(/^[\s₹*?FZz]+/, "");
+  text = text.replace(/(\d),\s+(?=\d{2,3}(?!\d))/g, "$1,");          // "20, 887.85"
+  const re = /(^|[^\d,.])((?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d{1,2})?)(?![\d,])/g;
+  let m;
+  while ((m = re.exec(text)) !== null) {
+    let n = m[2];
+    const hadRupee = m[1] !== "" && RUPEE_MARKS.indexOf(m[1]) >= 0;
     if (!hadRupee && n.indexOf(",") < 0 && n.indexOf(".") < 0) continue;
     // Indian grouping (58,024 or 1,58,024) never starts with three digits before one more group:
     // "758,024" is ₹ read as a 7 (or 2).
@@ -545,11 +572,10 @@ function amountIn(text) {
   return null;
 }
 
-// {result: {BANK: amount or ""}, unread: [BANK]} from the screen's OCR text.
-// Banks and balances are paired in screen order, which holds whether OCR reads row by row or
-// column by column. If a balance couldn't be read, that pairing would shift every bank after
-// it onto the next one's balance (CUB getting Kotak's), so then each bank only takes a balance
-// on its own row, and a bank without one is left as it was.
+// {result: {BANK: amount}, unread: [BANK]} from the screen's OCR text. result has every bank
+// or is empty: a bank takes the balance on its own row (OCR reading row by row), or banks and
+// balances pair in screen order when there are exactly as many of each (column by column).
+// Anything else could put a bank on another's balance, so nothing is taken.
 function readBalances(text) {
   const lines = text.split("\n").map(l => l.trim()).filter(l => l);
   const seen = [];                                   // {bank} or {amount}, top to bottom
@@ -558,25 +584,30 @@ function readBalances(text) {
     let rest = line;
     if (bank) {
       if (!seen.some(s => s.bank === bank.key)) seen.push({ bank: bank.key });
-      rest = line.replace(bank.regex, " ").replace(/\b(?:xx)?\d{4}\b/i, " ");   // its last four digits
+      // the name, then its account digits (0820, XX81, **81), so neither is taken for a balance
+      rest = line.replace(bank.regex, " ").replace(/(^|[^\d,.])(?:[x×*•]{2}\d{2}|\d{4})(?![\d,.])/i, "$1 ");
     }
     const amount = amountIn(rest);
     if (amount !== null) seen.push({ amount: amount });
   }
+  const keys = BALANCE_BANKS.map(b => b.key);
   const banks = seen.filter(s => s.bank).map(s => s.bank);
   const amounts = seen.filter(s => s.amount !== undefined).map(s => s.amount);
+  const rowAmount = i => (seen[i + 1] && seen[i + 1].amount !== undefined ? seen[i + 1].amount : undefined);
+  const noRowAmount = seen.map((s, i) => (s.bank && rowAmount(i) === undefined ? s.bank : null)).filter(b => b);
+
+  const missing = keys.filter(k => banks.indexOf(k) < 0);
+  if (missing.length) return { result: {}, unread: missing };
   const result = {};
-  if (amounts.length >= banks.length) {
-    banks.forEach((bank, i) => { result[bank] = amounts[i]; });       // extras below (the card) are left out
+  if (noRowAmount.length === 0) {
+    seen.forEach((s, i) => { if (s.bank) result[s.bank] = rowAmount(i); });
+  } else if (amounts.length === banks.length) {
+    banks.forEach((bank, i) => { result[bank] = amounts[i]; });
   } else {
-    seen.forEach((s, i) => {
-      if (!s.bank) return;
-      const next = seen[i + 1];
-      result[s.bank] = next && next.amount !== undefined ? next.amount : "";
-    });
+    // Say which banks had no balance beside them, or all of them when the reading was columns.
+    return { result: {}, unread: noRowAmount.length < banks.length - 1 ? noRowAmount : keys };
   }
-  const unread = BALANCE_BANKS.map(b => b.key).filter(k => result[k] === undefined || result[k] === "");
-  return { result: result, unread: unread };
+  return { result: result, unread: [] };
 }
 
 function appendBalances(result) {

@@ -1107,24 +1107,26 @@ def sync_ocr_balances():
         if res_data.get('status') == 'no_images':
             return jsonify({"success": True, "message": res_data.get('message')})
 
+        # All banks or none: a screenshot that missed some changes nothing and stays for another try.
+        unread = [b for b in (res_data.get('unread') or []) if isinstance(b, str)]
+        if res_data.get('status') == 'incomplete' or (res_data.get('status') == 'success' and unread):
+            missed = ', '.join(unread) or "some banks"
+            return jsonify({"success": False,
+                            "message": f"Couldn't read {missed}, so nothing was changed. Try again with a new screenshot."})
+
         if res_data.get('status') == 'success':
             parsed_balances = res_data.get('data', {})
             updated_count = 0
-            
+
             for bank, amount in parsed_balances.items():
                 if amount != "":
                     acc = Account.query.filter_by(account=bank).first()
                     if acc:
                         acc.real_balance = float(amount)
                         updated_count += 1
-                        
+
             db.session.commit()
-            message = f"✅ Processed screenshots and updated {updated_count} real balances!"
-            # Banks whose balance the screenshot didn't give clearly are left as they were, and named.
-            unread = [b for b in (res_data.get('unread') or []) if isinstance(b, str)]
-            if unread:
-                message += f" Couldn't read {', '.join(unread)}, so left as before."
-            return jsonify({"success": True, "message": message})
+            return jsonify({"success": True, "message": f"✅ Processed screenshots and updated {updated_count} real balances!"})
         else:
             return jsonify({"success": False, "message": "Failed to process OCR via Sheets."})
 
