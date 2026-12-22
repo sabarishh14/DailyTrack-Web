@@ -1119,7 +1119,12 @@ def sync_ocr_balances():
                         updated_count += 1
                         
             db.session.commit()
-            return jsonify({"success": True, "message": f"✅ Processed screenshots and updated {updated_count} real balances!"})
+            message = f"✅ Processed screenshots and updated {updated_count} real balances!"
+            # Banks whose balance the screenshot didn't give clearly are left as they were, and named.
+            unread = [b for b in (res_data.get('unread') or []) if isinstance(b, str)]
+            if unread:
+                message += f" Couldn't read {', '.join(unread)}, so left as before."
+            return jsonify({"success": True, "message": message})
         else:
             return jsonify({"success": False, "message": "Failed to process OCR via Sheets."})
 

@@ -512,54 +512,78 @@ function triggerOCR() {
     return { status: "no_images", message: "⚠️ No screenshots found in folder." };
   }
 
-  const parsedData = extractAndAppendBalances(allText);
-  return { status: "success", data: parsedData };
+  const { result, unread } = readBalances(allText);
+  appendBalances(result);
+  return { status: "success", data: result, unread: unread };
 }
 
-function extractAndAppendBalances(text) {
+// The banks as the payment app's "Check balance" screen names them.
+const BALANCE_BANKS = [
+  { key: "IDBI", regex: /\bidbi\b/i },
+  { key: "INDIAN", regex: /\bindian\b/i },
+  { key: "FEDERAL", regex: /\bfederal\b/i },
+  { key: "ICICI", regex: /\bicici\b/i },
+  { key: "CUB", regex: /\bcity\b|\bcub\b/i },
+  { key: "KOTAK", regex: /\bkotak\b/i }
+];
+
+// A balance in OCR text, or null. ₹ often comes out as * ? F or Z, or not at all, and a
+// balance can be whole rupees (₹58,024) or have paise (₹907.44, ₹10,000.4). A bare number
+// needs a comma or paise, so a bank's last four digits (0820) are never taken for one.
+function amountIn(text) {
+  const m = text.match(/(?:^|[\s₹*?FZz])((?:\d{1,3}(?:,\d{2,3})+|\d+)(?:\.\d{1,2})?)(?![\d,])/g);
+  if (!m) return null;
+  for (const raw of m) {
+    const hadRupee = /[₹*?FZz]/.test(raw.trim()[0]);
+    let n = raw.replace(/^[\s₹*?FZz]+/, "");
+    if (!hadRupee && n.indexOf(",") < 0 && n.indexOf(".") < 0) continue;
+    // Indian grouping (58,024 or 1,58,024) never starts with three digits before one more group:
+    // "758,024" is ₹ read as a 7 (or 2).
+    if (/^[72]\d{2},\d{3}(\.\d+)?$/.test(n)) n = n.slice(1);
+    return Math.round(parseFloat(n.replace(/,/g, "")));
+  }
+  return null;
+}
+
+// {result: {BANK: amount or ""}, unread: [BANK]} from the screen's OCR text.
+// Banks and balances are paired in screen order, which holds whether OCR reads row by row or
+// column by column. If a balance couldn't be read, that pairing would shift every bank after
+// it onto the next one's balance (CUB getting Kotak's), so then each bank only takes a balance
+// on its own row, and a bank without one is left as it was.
+function readBalances(text) {
+  const lines = text.split("\n").map(l => l.trim()).filter(l => l);
+  const seen = [];                                   // {bank} or {amount}, top to bottom
+  for (const line of lines) {
+    const bank = BALANCE_BANKS.find(b => b.regex.test(line));
+    let rest = line;
+    if (bank) {
+      if (!seen.some(s => s.bank === bank.key)) seen.push({ bank: bank.key });
+      rest = line.replace(bank.regex, " ").replace(/\b(?:xx)?\d{4}\b/i, " ");   // its last four digits
+    }
+    const amount = amountIn(rest);
+    if (amount !== null) seen.push({ amount: amount });
+  }
+  const banks = seen.filter(s => s.bank).map(s => s.bank);
+  const amounts = seen.filter(s => s.amount !== undefined).map(s => s.amount);
+  const result = {};
+  if (amounts.length >= banks.length) {
+    banks.forEach((bank, i) => { result[bank] = amounts[i]; });       // extras below (the card) are left out
+  } else {
+    seen.forEach((s, i) => {
+      if (!s.bank) return;
+      const next = seen[i + 1];
+      result[s.bank] = next && next.amount !== undefined ? next.amount : "";
+    });
+  }
+  const unread = BALANCE_BANKS.map(b => b.key).filter(k => result[k] === undefined || result[k] === "");
+  return { result: result, unread: unread };
+}
+
+function appendBalances(result) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let helper = ss.getSheetByName("BALANCES");
   if (!helper) helper = ss.insertSheet("BALANCES");
-
   const today = new Date();
-
-  // OCR cleanup
-  text = text.replace(/\*/g, "₹");
-  const lines = text.split("\n").map(l => l.trim()).filter(l => l);
-
-  // Banks in screen order
-  const banks = [
-    { key: "IDBI", regex: /idbi/i },
-    { key: "INDIAN", regex: /indian/i },
-    { key: "FEDERAL", regex: /federal/i },
-    { key: "ICICI", regex: /icici/i },
-    { key: "CUB", regex: /city/i },
-    { key: "KOTAK", regex: /kotak/i }
-  ];
-
-  const detectedBanks = [];
-  for (const line of lines) {
-    for (const bank of banks) {
-      if (bank.regex.test(line)) {
-        detectedBanks.push(bank.key);
-        break;
-      }
-    }
-  }
-
-  const detectedAmounts = [];
-  for (const line of lines) {
-    const amtMatch = line.match(/([0-9,]+\.[0-9]+)/);
-    if (amtMatch) {
-      detectedAmounts.push(Math.round(parseFloat(amtMatch[1].replace(/,/g, ""))));
-    }
-  }
-
-  // Map sequentially
-  const result = {};
-  for (let i = 0; i < detectedBanks.length; i++) {
-    result[detectedBanks[i]] = detectedAmounts[i] || "";
-  }
 
   // Write row
   helper.appendRow([
